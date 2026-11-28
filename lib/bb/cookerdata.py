@@ -441,7 +441,9 @@ class CookerDataBuilder(object):
                 ld = data.createCopy()
                 ld.setVar('LAYERDIR', layer)
                 #ld.setVar('LAYERDIR_RE', re.escape(layer))
-                ld = parse_config_file(os.path.join(layer, "conf", "layer.conf"), ld)
+                layerfile = os.path.join(layer, "conf", "layer.conf")
+                ld = parse_config_file(layerfile, ld)
+                bb.parse.mark_dependency(data, layerfile)
 
                 layername = ld.getVar("LAYERNAME")
                 if not layername:
@@ -494,23 +496,34 @@ class CookerDataBuilder(object):
                     if var.startswith(("BBFILE_COLLECTIONS", "BBFILE_PRIORITY", "BBFILE_PATTERN")):
                         bb.warn("Support for %s was removed and the variable is being ignored but is set by layer %s" % (var, layer))
                         continue
+                    if var in ["__depends"]:
+                        continue
                     if var in ["BBPATH", "BBFILES", "BBFILES_DYNAMIC"]:
                         if ld.getVar(var) != data.getVar(var):
                             bb.warn("%s now set automatically, the variable is being ignored but is set by layer %s" % (var, layer))
                             bb.warn(str(ld.getVar(var, expand=False)))
                         continue
-                    if var in data and (ld.getVar(var) == data.getVar(var)):
-                        continue
+                    append = None
+                    if var in data:
+                        orig = data.getVar(var, False)
+                        new = ld.getVar(var, False)
+                        if orig == new:
+                            continue
+                        if not new.startswith(orig):
+                            errors.append("Layer %s is overwriting variable %s, it should only append to it" % (layer, var))
+                            continue
+                        append = new.stripprefix(orig)
                     if var.startswith(layer_safevars):
                         pass
                     elif var.startswith(("BBLAYERS_LAYERINDEX_NAME", "BB_GLOBAL_PYMODULES")):
                         pass
-                    elif var == "__depends":
-                        pass
                     else:
-                        bb.warn("Variable %s is set by %s and will be ignored" % (var, layer))
+                        bb.warn("Variable %s is set by %s but it will be ignored" % (var, layer))
                         continue
-                    data.setVar(var, ld.getVar(var))
+                    if append:
+                        data.appendVar(var, append)
+                    else:
+                        data.setVar(var, ld.getVar(var))
 
             if not layerseries:
                 errors.append("No layer sets LAYERSERIES_CORENAMES")
